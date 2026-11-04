@@ -17,7 +17,7 @@ const sunAltitude = computed(() => {
 })
 const sunBearing = computed(() => {
   const position = SunCalc.getPosition(currentTime.value, 52.52, 13.405)
-  return Math.round(position.azimuth)
+  return Math.round(compassBearing(position.azimuth))
 })
 
 // Plain variable, not ref()/reactive(): Vue's proxies can interfere with the map object
@@ -26,6 +26,10 @@ let clockTimer: number | undefined
 let slowRotateCleanup: (() => void) | undefined
 
 const berlinCenter: [number, number] = [13.405, 52.52]
+
+function compassBearing(azimuthRadians: number): number {
+  return (azimuthRadians * 180) / Math.PI + 180
+}
 
 function destination(
   [longitude, latitude]: [number, number],
@@ -53,13 +57,13 @@ function destination(
 
 function sunFeatures(date: Date): FeatureCollection<Geometry> {
   const position = SunCalc.getPosition(date, berlinCenter[1], berlinCenter[0])
-  const bearing = position.azimuth
+  const bearing = compassBearing(position.azimuth)
   const sunPoint = destination(berlinCenter, bearing, 2)
   const shadowPoint = destination(berlinCenter, (bearing + 180) % 360, 1.2)
   const nextFewHours = Array.from({ length: 7 }, (_, index) => {
     const futureDate = new Date(date.getTime() + index * 60 * 60 * 1000)
     const futurePosition = SunCalc.getPosition(futureDate, berlinCenter[1], berlinCenter[0])
-    const futureBearing = futurePosition.azimuth
+    const futureBearing = compassBearing(futurePosition.azimuth)
     return {
       type: 'Feature' as const,
       properties: { hour: futureDate.toISOString(), altitude: futurePosition.altitude },
@@ -106,22 +110,35 @@ function offsetPosition(position: Position, bearing: number, distanceMeters: num
   ]
 }
 
-function offsetGeometry(
+function shadowGeometry(
   geometry: Polygon | MultiPolygon,
   bearing: number,
   distanceMeters: number,
-): Polygon | MultiPolygon {
-  const offsetRing = (ring: Position[]) =>
-    ring.map((position) => offsetPosition(position, bearing, distanceMeters))
+): Polygon[] {
+  const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates
+  const shadows: Polygon[] = []
 
-  if (geometry.type === 'Polygon') {
-    return { type: 'Polygon', coordinates: geometry.coordinates.map(offsetRing) }
-  }
+  polygons.forEach((rings) => {
+    const outerRing = rings[0]
+    if (!outerRing) return
 
-  return {
-    type: 'MultiPolygon',
-    coordinates: geometry.coordinates.map((polygon) => polygon.map(offsetRing)),
-  }
+    const projectedRing = outerRing.map((position) => offsetPosition(position, bearing, distanceMeters))
+    shadows.push({ type: 'Polygon', coordinates: [projectedRing] })
+
+    outerRing.forEach((position, index) => {
+      const nextPosition = outerRing[(index + 1) % outerRing.length]
+      const nextProjectedPosition = projectedRing[(index + 1) % projectedRing.length]
+      if (!nextPosition || !nextProjectedPosition) return
+      const projectedPosition = projectedRing[index]
+      if (!projectedPosition) return
+      shadows.push({
+        type: 'Polygon',
+        coordinates: [[position, nextPosition, nextProjectedPosition, projectedPosition, position]],
+      })
+    })
+  })
+
+  return shadows
 }
 
 function updateBuildingShadows() {
@@ -136,8 +153,8 @@ function updateBuildingShadows() {
     return
   }
 
-  const shadowBearing = (position.azimuth + 180) % 360
-  const features: Feature<Polygon | MultiPolygon>[] = []
+  const shadowBearing = (compassBearing(position.azimuth) + 180) % 360
+  const features: Feature<Polygon>[] = []
   const seen = new Set<string>()
 
   map.queryRenderedFeatures({ layers: ['berlin-buildings-3d'] }).forEach((building) => {
@@ -153,10 +170,12 @@ function updateBuildingShadows() {
     const effectiveHeight = Math.max(height - baseHeight, 1)
     const shadowLength = Math.min(effectiveHeight / Math.tan((position.altitude * Math.PI) / 180), 500)
 
-    features.push({
-      type: 'Feature',
-      properties: { height: effectiveHeight },
-      geometry: offsetGeometry(building.geometry, shadowBearing, shadowLength),
+    shadowGeometry(building.geometry, shadowBearing, shadowLength).forEach((shadow) => {
+      features.push({
+        type: 'Feature',
+        properties: { height: effectiveHeight },
+        geometry: shadow,
+      })
     })
   })
 
@@ -440,7 +459,7 @@ onBeforeUnmount(() => {
             <dd>{{ sunBearing }}°</dd>
           </div>
         </dl>
-        <small>Yellow: sunlight direction · Purple: approximate shadow direction</small>
+        <small>Yellow: sun direction · Purple: estimated cast shadows</small>
       </template>
     </section>
     <button

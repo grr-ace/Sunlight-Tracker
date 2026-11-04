@@ -24,17 +24,20 @@ estimates to detailed building and tree shadows.
 ## How the current shadow model works
 
 The prototype uses building footprints and height attributes available in the
-visible OpenFreeMap vector tiles. For each building, it estimates the shadow
-length using:
+visible OpenFreeMap vector tiles. For each building, it converts SunCalc's
+azimuth into a compass bearing and estimates the shadow length using:
 
 ```text
 shadow length = building height / tan(sun altitude)
 ```
 
-It then projects the footprint away from the sun and draws the result as a
-semi-transparent overlay. This is useful for exploring the concept, but it is
-not yet a precise street-level exposure model. It does not currently account
-for detailed roof geometry, occlusion between buildings, or trees.
+It then projects the outer footprint away from the sun and draws both the
+projected footprint and connecting wall surfaces as a semi-transparent overlay.
+Only these geometry-based shadows indicate shade on the map; the visualization
+does not mark an entire screen region as sunny. This is useful for exploring
+the concept, but it is not yet a precise street-level exposure model. It does
+not currently account for detailed roof geometry, occlusion between buildings,
+or trees.
 
 ## Development
 
