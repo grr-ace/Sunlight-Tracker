@@ -10,7 +10,7 @@ The project is an early prototype.
 - Street names without points-of-interest or parking symbols.
 - Current sun altitude and compass direction calculated with
   [SunCalc](https://github.com/mourner/suncalc).
-- Current sun direction and the next six hours shown on the map.
+- Current sun direction shown on the map.
 - Approximate building shadows based on visible building footprints, heights,
   sun altitude, and sun direction.
 - Map rotation, pitch, zoom, and pan controls.

@@ -60,16 +60,16 @@ function sunFeatures(date: Date): FeatureCollection<Geometry> {
   const bearing = compassBearing(position.azimuth)
   const sunPoint = destination(berlinCenter, bearing, 2)
   const shadowPoint = destination(berlinCenter, (bearing + 180) % 360, 1.2)
-  const nextFewHours = Array.from({ length: 7 }, (_, index) => {
-    const futureDate = new Date(date.getTime() + index * 60 * 60 * 1000)
-    const futurePosition = SunCalc.getPosition(futureDate, berlinCenter[1], berlinCenter[0])
-    const futureBearing = compassBearing(futurePosition.azimuth)
-    return {
-      type: 'Feature' as const,
-      properties: { hour: futureDate.toISOString(), altitude: futurePosition.altitude },
-      geometry: { type: 'Point' as const, coordinates: destination(berlinCenter, futureBearing, 1.7) },
-    }
-  })
+  // const nextFewHours = Array.from({ length: 7 }, (_, index) => {
+  //   const futureDate = new Date(date.getTime() + index * 60 * 60 * 1000)
+  //   const futurePosition = SunCalc.getPosition(futureDate, berlinCenter[1], berlinCenter[0])
+  //   const futureBearing = compassBearing(futurePosition.azimuth)
+  //   return {
+  //     type: 'Feature' as const,
+  //     properties: { hour: futureDate.toISOString(), altitude: futurePosition.altitude },
+  //     geometry: { type: 'Point' as const, coordinates: destination(berlinCenter, futureBearing, 1.7) },
+  //   }
+  // })
 
   return {
     type: 'FeatureCollection',
@@ -89,7 +89,7 @@ function sunFeatures(date: Date): FeatureCollection<Geometry> {
         properties: { kind: 'sun-position', altitude: position.altitude },
         geometry: { type: 'Point', coordinates: sunPoint },
       },
-      ...nextFewHours,
+      //...nextFewHours,
     ],
   }
 }
@@ -448,7 +448,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <template v-if="isSunPanelVisible">
-        <p>Current sun direction and the next six hours</p>
+        <p>Current sun direction and estimated cast shadows</p>
         <dl>
           <div>
             <dt>Sun altitude</dt>
