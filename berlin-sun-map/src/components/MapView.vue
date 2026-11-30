@@ -11,9 +11,14 @@ maplibregl.setWorkerUrl(maplibreWorkerUrl)
 const mapContainer = ref<HTMLDivElement | null>(null)
 const currentTime = ref(new Date())
 const isSunPanelVisible = ref(true)
+const sunScreenPosition = ref({ x: 0, y: 0, visible: false })
 const sunAltitude = computed(() => {
   const position = SunCalc.getPosition(currentTime.value, 52.52, 13.405)
   return Math.round(position.altitude)
+})
+const nightOverlayOpacity = computed(() => {
+  const altitude = SunCalc.getPosition(currentTime.value, berlinCenter[1], berlinCenter[0]).altitude
+  return Math.max(0, Math.min(1, (6 - altitude) / 12)) * 0.8
 })
 const sunBearing = computed(() => {
   const position = SunCalc.getPosition(currentTime.value, 52.52, 13.405)
@@ -27,8 +32,8 @@ let slowRotateCleanup: (() => void) | undefined
 
 const berlinCenter: [number, number] = [13.405, 52.52]
 
-function compassBearing(azimuthRadians: number): number {
-  return (azimuthRadians * 180) / Math.PI + 180
+function compassBearing(azimuthDegrees: number): number {
+  return (azimuthDegrees + 360) % 360
 }
 
 function destination(
@@ -57,8 +62,11 @@ function destination(
 
 function sunFeatures(date: Date): FeatureCollection<Geometry> {
   const position = SunCalc.getPosition(date, berlinCenter[1], berlinCenter[0])
+  if (position.altitude <= 0) {
+    return { type: 'FeatureCollection', features: [] }
+  }
+
   const bearing = compassBearing(position.azimuth)
-  const sunPoint = destination(berlinCenter, bearing, 2)
   const shadowPoint = destination(berlinCenter, (bearing + 180) % 360, 1.2)
   // const nextFewHours = Array.from({ length: 7 }, (_, index) => {
   //   const futureDate = new Date(date.getTime() + index * 60 * 60 * 1000)
@@ -77,20 +85,57 @@ function sunFeatures(date: Date): FeatureCollection<Geometry> {
       {
         type: 'Feature',
         properties: { kind: 'sun-direction' },
-        geometry: { type: 'LineString', coordinates: [berlinCenter, sunPoint] },
+        geometry: {
+          type: 'LineString',
+          coordinates: [berlinCenter, destination(berlinCenter, bearing, 1.2)],
+        },
       },
       {
         type: 'Feature',
         properties: { kind: 'shadow-direction' },
         geometry: { type: 'LineString', coordinates: [berlinCenter, shadowPoint] },
       },
-      {
-        type: 'Feature',
-        properties: { kind: 'sun-position', altitude: position.altitude },
-        geometry: { type: 'Point', coordinates: sunPoint },
-      },
       //...nextFewHours,
     ],
+  }
+}
+
+function updateSunScreenPosition() {
+  if (!map || !mapContainer.value) return
+
+  const solarPosition = SunCalc.getPosition(currentTime.value, berlinCenter[1], berlinCenter[0])
+  const width = mapContainer.value.clientWidth
+  const height = mapContainer.value.clientHeight
+  if (solarPosition.altitude <= 0 || width === 0 || height === 0) {
+    sunScreenPosition.value.visible = false
+    return
+  }
+
+  const relativeBearing = ((compassBearing(solarPosition.azimuth) - map.getBearing()) * Math.PI) / 180
+  const altitude = (solarPosition.altitude * Math.PI) / 180
+  const pitch = (map.getPitch() * Math.PI) / 180
+  const horizontal = Math.cos(altitude)
+  const right = horizontal * Math.sin(relativeBearing)
+  const up = Math.sin(altitude) * Math.sin(pitch) - horizontal * Math.cos(relativeBearing) * Math.cos(pitch)
+  const forward = horizontal * Math.cos(relativeBearing) * Math.sin(pitch) - Math.sin(altitude) * Math.cos(pitch)
+
+  if (forward <= 0) {
+    sunScreenPosition.value.visible = false
+    return
+  }
+
+  const focalLength = (height / 2) / Math.tan((36.87 * Math.PI) / 360)
+  const x = width / 2 + (focalLength * right) / forward
+  const y = height / 2 - (focalLength * up) / forward
+  const isInView = x >= 0 && x <= width && y >= 0 && y <= height
+  const isOccludedByBuilding =
+    isInView &&
+    map.getLayer('berlin-buildings-3d') !== undefined &&
+    map.queryRenderedFeatures([x, y], { layers: ['berlin-buildings-3d'] }).length > 0
+  sunScreenPosition.value = {
+    x,
+    y,
+    visible: isInView && !isOccludedByBuilding,
   }
 }
 
@@ -168,7 +213,8 @@ function updateBuildingShadows() {
     const height = Number(properties.render_height ?? properties.height ?? 8)
     const baseHeight = Number(properties.render_min_height ?? properties.min_height ?? 0)
     const effectiveHeight = Math.max(height - baseHeight, 1)
-    const shadowLength = Math.min(effectiveHeight / Math.tan((position.altitude * Math.PI) / 180), 500)
+    const altitudeRadians = (position.altitude * Math.PI) / 180
+    const shadowLength = Math.min(effectiveHeight / Math.tan(altitudeRadians), 500)
 
     shadowGeometry(building.geometry, shadowBearing, shadowLength).forEach((shadow) => {
       features.push({
@@ -376,18 +422,6 @@ onMounted(() => {
       data: sunFeatures(currentTime.value),
     })
     map?.addLayer({
-      id: 'sun-path',
-      type: 'circle',
-      source: 'sunlight',
-      filter: ['==', ['get', 'kind'], 'sun-position'],
-      paint: {
-        'circle-color': '#ffd166',
-        'circle-radius': 10,
-        'circle-stroke-color': '#fff4bf',
-        'circle-stroke-width': 2,
-      },
-    })
-    map?.addLayer({
       id: 'sun-path-hours',
       type: 'circle',
       source: 'sunlight',
@@ -412,12 +446,16 @@ onMounted(() => {
       filter: ['==', ['get', 'kind'], 'shadow-direction'],
       paint: { 'line-color': '#6c63a8', 'line-width': 2, 'line-dasharray': [2, 2], 'line-opacity': 0.8 },
     })
+    map?.on('move', updateSunScreenPosition)
+    map?.on('resize', updateSunScreenPosition)
+    updateSunScreenPosition()
   })
 
   clockTimer = window.setInterval(() => {
     currentTime.value = new Date()
     const source = map?.getSource('sunlight') as maplibregl.GeoJSONSource | undefined
     source?.setData(sunFeatures(currentTime.value))
+    updateSunScreenPosition()
     updateBuildingShadows()
   }, 60_000)
 })
@@ -427,6 +465,8 @@ onBeforeUnmount(() => {
   slowRotateCleanup?.()
   map?.off('moveend', updateBuildingShadows)
   map?.off('zoomend', updateBuildingShadows)
+  map?.off('move', updateSunScreenPosition)
+  map?.off('resize', updateSunScreenPosition)
   map?.remove()
 })
 </script>
@@ -434,6 +474,18 @@ onBeforeUnmount(() => {
 <template>
   <main class="map-shell">
     <div ref="mapContainer" class="map"></div>
+    <div
+      class="night-overlay"
+      :style="{ opacity: nightOverlayOpacity }"
+      aria-hidden="true"
+    ></div>
+    <div
+      v-if="sunScreenPosition.visible"
+      class="sky-sun"
+      :style="{ left: `${sunScreenPosition.x}px`, top: `${sunScreenPosition.y}px` }"
+      role="img"
+      aria-label="Sun position in the sky"
+    ></div>
     <section class="sun-panel" :class="{ 'sun-panel-hidden': !isSunPanelVisible }" aria-live="polite">
       <div class="sun-panel-header">
         <h1>Berlin sunlight</h1>
@@ -448,7 +500,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <template v-if="isSunPanelVisible">
-        <p>Current sun direction and estimated cast shadows</p>
+        <p>Sun position in the sky and estimated cast shadows</p>
         <dl>
           <div>
             <dt>Sun altitude</dt>
@@ -459,7 +511,7 @@ onBeforeUnmount(() => {
             <dd>{{ sunBearing }}°</dd>
           </div>
         </dl>
-        <small>Yellow: sun direction · Purple: estimated cast shadows</small>
+        <small>Sunlight still casts shadows when the sun is behind the view · Purple: estimated shadows</small>
       </template>
     </section>
     <button
@@ -484,6 +536,30 @@ onBeforeUnmount(() => {
 .map-shell {
   position: relative;
   --sun-panel-color: rgb(20 29 43 / 88%);
+}
+
+.night-overlay {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  background: #03091a;
+  pointer-events: none;
+  transition: opacity 10s linear;
+}
+
+.sky-sun {
+  position: absolute;
+  z-index: 1;
+  width: 1.6rem;
+  height: 1.6rem;
+  border: 2px solid rgb(255 249 214 / 90%);
+  border-radius: 50%;
+  background: #ffd166;
+  box-shadow:
+    0 0 0 0.45rem rgb(255 209 102 / 20%),
+    0 0 1.8rem 0.7rem rgb(255 195 74 / 70%);
+  pointer-events: none;
+  transform: translate(-50%, -50%);
 }
 
 .sun-panel {

@@ -10,7 +10,9 @@ The project is an early prototype.
 - Street names without points-of-interest or parking symbols.
 - Current sun altitude and compass direction calculated with
   [SunCalc](https://github.com/mourner/suncalc).
-- Current sun direction shown on the map.
+- A camera-aware sun marker shown in the sky when it is above the horizon and
+  within the map view.
+- Map darkening that follows the sun's altitude through sunset, night, and dawn.
 - Approximate building shadows based on visible building footprints, heights,
   sun altitude, and sun direction.
 - Map rotation, pitch, zoom, and pan controls.
@@ -18,8 +20,9 @@ The project is an early prototype.
 ## How the current shadow model works
 
 The prototype uses building footprints and height attributes available in the
-visible OpenFreeMap vector tiles. For each building, it converts SunCalc's
-azimuth into a compass bearing and estimates the shadow length using:
+visible OpenFreeMap vector tiles. SunCalc provides azimuth clockwise from north
+and altitude in degrees. For each building, the app estimates shadow length
+using:
 
 ```text
 shadow length = building height / tan(sun altitude)
@@ -32,6 +35,15 @@ does not mark an entire screen region as sunny. This is useful for exploring
 the concept, but it is not yet a precise street-level exposure model. It does
 not currently account for detailed roof geometry, occlusion between buildings,
 or trees.
+
+The sky marker is positioned from the sun's azimuth and altitude relative to the
+map camera, so rotating or pitching the map changes where it appears on screen.
+It disappears when the sun is below the horizon, outside the camera view, or
+covered by a rendered building. The marker is a visual direction indicator,
+not a ray-traced sun disk or atmosphere simulation. The current shadow overlay
+is a footprint extrusion approximation, not per-pixel raycasting; accurate
+street-level visibility requires more detailed geometry and a ray-based
+analysis or renderer.
 
 ## Development
 
